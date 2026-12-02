@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>圖片分類標註工具</title>
+<style>
+  :root {
+    --bg:#101216; --card:#1a1e26; --line:#2a3038; --text:#e7e9ee; --muted:#8b93a1;
+    --green:#1fbf6f; --yellow:#e0a63c; --blue:#3b82f6; --red:#e05a5a;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif}
+  header{position:sticky;top:0;z-index:10;background:#14171d;border-bottom:1px solid var(--line);padding:12px 20px}
+  .bar{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  h1{font-size:17px;margin:0 10px 0 0;font-weight:600}
+  .stat{font-size:13px;color:var(--muted)} .stat b{color:var(--text)}
+  .progress{flex:1;min-width:160px;height:8px;background:#232833;border-radius:4px;overflow:hidden}
+  .progress>div{height:100%;background:var(--green);width:0;transition:width .3s}
+  select,button{background:#232833;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px 12px;font-size:13px;cursor:pointer}
+  button:hover{border-color:#3a4350}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  #export{background:var(--blue);border-color:var(--blue)}
+  #reset{background:#3a1f24;border-color:#6b2f38;color:#ff9a9a}
+  .hint{color:var(--muted);font-size:12px;padding:0 20px 10px;line-height:1.6}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:14px;padding:10px 20px 40px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
+  .card.processed{opacity:.35;pointer-events:none}
+  .card.deleted{display:none}
+  .imgwrap{position:relative;background:#151a22;cursor:zoom-in;aspect-ratio:3/4;overflow:hidden}
+  .imgwrap::after{content:"載入中…";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#5a6472;font-size:11px;z-index:0}
+  .imgwrap.loaded::after{display:none}
+  .imgwrap.broken::after{content:"載入失敗";color:#c96}
+  .imgwrap img{position:relative;z-index:1;width:100%;height:100%;object-fit:cover;display:block}
+  .topright{position:absolute;top:6px;right:6px;z-index:2;display:flex;align-items:center;gap:6px}
+  .size{background:rgba(0,0,0,.62);color:#fff;font-size:10px;padding:2px 7px;border-radius:6px}
+  .del{background:rgba(0,0,0,.62);color:#ff7b7b;font-size:13px;line-height:1;width:22px;height:22px;
+       border-radius:6px;border:1px solid rgba(255,120,120,.4);cursor:pointer;display:flex;align-items:center;justify-content:center}
+  .del:hover{background:var(--red);color:#fff}
+  .primary{position:absolute;bottom:6px;left:6px;z-index:2;background:rgba(0,0,0,.68);color:#fff;font-size:11px;
+           padding:3px 8px;border-radius:6px;max-width:92%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .info{padding:9px 10px;border-top:1px solid var(--line);flex:1;display:flex;flex-direction:column}
+  .okrow{margin-bottom:7px}
+  .okrow button{width:100%;padding:8px;font-size:13px;border-radius:8px;background:var(--green);border:1px solid var(--green);color:#fff;font-weight:600;cursor:pointer}
+  .okrow button:hover{filter:brightness(1.08)}
+  .buttons{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+  .buttons button{padding:6px 6px;font-size:12px;border-radius:7px;cursor:pointer;background:#232833;color:var(--text);border:1px solid var(--line);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .buttons button:hover{border-color:var(--blue)}
+  .buttons button.sel{background:var(--blue);border-color:var(--blue);color:#fff}
+  .row2{display:flex;gap:6px;margin-top:7px;align-items:center}
+  .row2 select{flex:1;font-size:12px;min-width:0;padding:6px 8px}
+  .row2 button.submit{background:var(--green);border-color:var(--green);font-size:12px;padding:6px 10px;white-space:nowrap}
+  .verdict{font-size:11px;margin-top:6px;min-height:14px}
+  .verdict.ok{color:var(--green)} .verdict.mv{color:var(--yellow)}
+  #lightbox{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:100;display:none;align-items:center;justify-content:center;cursor:zoom-out}
+  #lightbox img{max-width:94vw;max-height:94vh}
+  #lightbox.show{display:flex}
+  #loading{text-align:center;color:var(--muted);padding:30px;font-size:14px}
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <h1>圖片分類標註</h1>
+    <span class="stat">已標 <b id="done">0</b> · 已刪 <b id="deleted">0</b> · 共 <b id="total">0</b></span>
+    <div class="progress"><div id="pbar"></div></div>
+    <select id="gfilter" title="按組別篩選"><option value="">全部（按優先級）</option></select>
+    <button id="export">匯出 CSV</button>
+    <button id="reset">清除本機標註</button>
+  </div>
+</header>
+<div class="hint">
+  規則：每張圖盡量歸 <b>1 個組別</b>，難判斷時最多選 <b>2 個</b>。<br>
+  操作：<b>不改組別的圖，滑過去就自動算「正確」</b>；要改就點候選按鈕（點 1 個＝單標籤，1 秒內再點 1 個＝雙標籤）；都不對用「其他組別」下拉；重複圖點右上角 <b>✕</b> 刪除。點圖放大。<br>
+  <span style="color:var(--yellow)">標註結果保存在本機瀏覽器（localStorage），標完點右上角「匯出 CSV」下載給我。</span>
+</div>
+<div class="grid" id="grid"></div>
+<div id="loading">載入中…</div>
+<div id="lightbox"><img id="lightbox-img" src=""></div>
+
+<script>
+let GROUPS = [];
+let ITEMS = [];       // 全部 items
+let VISIBLE = [];     // 当前筛选后的 items
+let shown = 0;        // 已渲染数量
+const BATCH = 30;
+let loading = false;
+
+const ANN_KEY = 'it_ann_v1';
+const DEL_KEY = 'it_del_v1';
+
+function loadStore(key){
+  try{ return JSON.parse(localStorage.getItem(key)||'{}'); }catch(e){ return {}; }
+}
+function saveStore(key, obj){ localStorage.setItem(key, JSON.stringify(obj)); }
+
+function imgPath(f){ return 'img/' + f.replace(/\.[^.]+$/,'') + '.webp'; }
+
+function fmtSize(b){
+  if(!b) return "";
+  if(b<1024) return b+"B";
+  if(b<1048576) return (b/1024).toFixed(0)+"KB";
+  return (b/1048576).toFixed(1)+"MB";
+}
+
+async function init(){
+  const r = await fetch('site_data.json');
+  const data = await r.json();
+  GROUPS = data.groups;
+  ITEMS = data.items;
+  document.getElementById("total").textContent = ITEMS.length;
+  // 组别筛选下拉
+  const sel = document.getElementById("gfilter");
+  for(const g of GROUPS){
+    const o = document.createElement("option"); o.value = g; o.textContent = g; sel.appendChild(o);
+  }
+  applyFilter();
+  renderLoop();
+}
+
+function applyFilter(){
+  const g = document.getElementById("gfilter").value;
+  const ann = loadStore(ANN_KEY);
+  const del = loadStore(DEL_KEY);
+  VISIBLE = ITEMS.filter(it => (!g || it.p === g) && !(it.f in ann) && !(it.f in del));
+  shown = 0;
+  document.getElementById("grid").innerHTML = "";
+  updateState();
+}
+
+function updateState(){
+  const ann = loadStore(ANN_KEY);
+  const del = loadStore(DEL_KEY);
+  const done = Object.keys(ann).length;
+  const deleted = Object.keys(del).length;
+  document.getElementById("done").textContent = done;
+  document.getElementById("deleted").textContent = deleted;
+  const pct = ITEMS.length ? Math.round(100*(done+deleted)/ITEMS.length) : 0;
+  document.getElementById("pbar").style.width = pct+"%";
+}
+
+function renderLoop(){
+  if(loading) return;
+  loading = true;
+  const end = Math.min(shown + BATCH, VISIBLE.length);
+  const grid = document.getElementById("grid");
+  const frag = document.createDocumentFragment();
+  for(let i=shown;i<end;i++){
+    frag.appendChild(makeCard(VISIBLE[i]));
+  }
+  grid.appendChild(frag);
+  shown = end;
+  loading = false;
+  const ld = document.getElementById("loading");
+  if(shown >= VISIBLE.length){
+    ld.textContent = VISIBLE.length ? "已全部載入" : "這個組別已全部標完 🎉";
+  } else {
+    ld.textContent = "已顯示 "+shown+" / "+VISIBLE.length+"（滾動繼續載入）";
+  }
+}
+
+// 滚动到底部加载更多
+window.addEventListener('scroll',()=>{
+  if(shown < VISIBLE.length && window.innerHeight + window.scrollY > document.body.scrollHeight - 800){
+    renderLoop();
+  }
+});
+
+function makeCard(it){
+  const card = document.createElement("div"); card.className = "card"; card.dataset.fname = it.f;
+  card._sel = []; card._timer = null; card._it = it;
+
+  const wrap = document.createElement("div"); wrap.className = "imgwrap";
+  const img = document.createElement("img"); img.loading = "lazy"; img.decoding = "async";
+  let tries = 0;
+  img.addEventListener("error",()=>{
+    tries++;
+    if(tries<=2){ setTimeout(()=>{ img.src = imgPath(it.f)+"?t="+Date.now(); }, 400); }
+    else wrap.classList.add("broken");
+  });
+  img.addEventListener("load",()=>wrap.classList.add("loaded"));
+  img.addEventListener("click",()=>openLightbox(it.f));
+  img.src = imgPath(it.f);
+  wrap.appendChild(img);
+
+  const tr = document.createElement("div"); tr.className = "topright";
+  const sz = document.createElement("span"); sz.className = "size"; sz.textContent = fmtSize(it.s);
+  const del = document.createElement("button"); del.className = "del"; del.title = "刪除這張圖（重複/不要）"; del.textContent = "✕";
+  del.addEventListener("click",()=>doDelete(card,it));
+  tr.appendChild(sz); tr.appendChild(del); wrap.appendChild(tr);
+  const pr = document.createElement("div"); pr.className = "primary"; pr.textContent = it.p;
+  wrap.appendChild(pr);
+  card.appendChild(wrap);
+
+  const info = document.createElement("div"); info.className = "info";
+  const okrow = document.createElement("div"); okrow.className = "okrow";
+  const ok = document.createElement("button"); ok.textContent = "✓ 正確";
+  ok.addEventListener("click",()=>{ card._sel=[]; clearTimeout(card._timer); doSubmit(card,it,[it.p],true); });
+  okrow.appendChild(ok);
+  info.appendChild(okrow);
+
+  const btns = document.createElement("div"); btns.className = "buttons";
+  const cands = (it.c||[]).slice(0,9);
+  for(const c of cands){
+    const b = document.createElement("button"); b.className = "cand"; b.textContent = c;
+    b.addEventListener("click",()=>toggle(card,it,c,b));
+    btns.appendChild(b);
+  }
+  info.appendChild(btns);
+
+  const row2 = document.createElement("div"); row2.className = "row2";
+  const sel = document.createElement("select");
+  const ph = document.createElement("option"); ph.value = ""; ph.textContent = "其他組別…"; sel.appendChild(ph);
+  const used = new Set([it.p, ...cands]);
+  for(const g of [...GROUPS,"無標籤","無關"]){
+    if(used.has(g)) continue;
+    const o = document.createElement("option"); o.value = g; o.textContent = g; sel.appendChild(o);
+  }
+  sel.addEventListener("change",()=>{ if(sel.value){ toggle(card,it,sel.value,null); sel.value=""; } });
+  row2.appendChild(sel);
+  const submit = document.createElement("button"); submit.className = "submit"; submit.textContent = "提交"; submit.disabled = true;
+  submit.addEventListener("click",()=>{ if(card._sel.length) doSubmit(card,it,card._sel.slice(),true); });
+  row2.appendChild(submit);
+  info.appendChild(row2);
+
+  const verdict = document.createElement("div"); verdict.className = "verdict";
+  info.appendChild(verdict);
+  card.appendChild(info);
+  io.observe(card);
+  return card;
+}
+
+function toggle(card,it,label,btn){
+  if(card.classList.contains("processed")) return;
+  const v = card.querySelector(".verdict");
+  const idx = card._sel.indexOf(label);
+  if(idx>=0){
+    card._sel.splice(idx,1);
+    if(btn) btn.classList.remove("sel");
+    clearTimeout(card._timer); card._timer = null;
+    v.className = "verdict"; v.textContent = "";
+  } else {
+    if(card._sel.length>=2) return;
+    card._sel.push(label);
+    if(btn) btn.classList.add("sel");
+    if(card._sel.length>=2){
+      clearTimeout(card._timer); card._timer = null;
+      doSubmit(card,it,card._sel.slice(),true);
+      return;
+    }
+    v.className = "verdict";
+    v.textContent = "將提交「"+label+"」…（可再點一個）";
+    clearTimeout(card._timer);
+    card._timer = setTimeout(()=>{
+      if(!card._sel.length) return;
+      doSubmit(card,it,card._sel.slice(),true);
+    }, 900);
+  }
+  const sub = card.querySelector(".submit");
+  sub.textContent = card._sel.length ? ("提交("+card._sel.length+")") : "提交";
+  sub.disabled = !card._sel.length;
+}
+
+function doSubmit(card,it,labels){
+  if(card.classList.contains("processed")) return;
+  clearTimeout(card._timer); card._timer = null;
+  card._sel = [];
+  card.classList.add("processed");
+  const v = card.querySelector(".verdict");
+  v.className = "verdict " + (labels.length>1?"mv":"ok");
+  v.textContent = (labels.length>1?"→ ":"✓ ") + labels.join(" + ");
+  const ann = loadStore(ANN_KEY);
+  ann[it.f] = labels;
+  saveStore(ANN_KEY, ann);
+  updateState();
+}
+
+function doDelete(card,it){
+  if(card.classList.contains("deleted")) return;
+  card.classList.add("deleted");
+  const del = loadStore(DEL_KEY);
+  del[it.f] = 1;
+  saveStore(DEL_KEY, del);
+  const ann = loadStore(ANN_KEY);
+  if(it.f in ann){ delete ann[it.f]; saveStore(ANN_KEY, ann); }
+  updateState();
+}
+
+// 滑過（滾出屏幕上方）且未改 → 自動記為「正確」
+const io = new IntersectionObserver((entries)=>{
+  for(const e of entries){
+    const card = e.target;
+    if(card.classList.contains("processed") || card.classList.contains("deleted")) continue;
+    if(e.isIntersecting || e.boundingClientRect.bottom > 0) continue;
+    if(card._sel.length || card._timer) continue;
+    doSubmit(card, card._it, [card._it.p]);
+  }
+},{threshold:0});
+
+function openLightbox(fname){
+  document.getElementById("lightbox-img").src = imgPath(fname);
+  document.getElementById("lightbox").classList.add("show");
+}
+document.getElementById("lightbox").addEventListener("click",()=>{
+  document.getElementById("lightbox").classList.remove("show");
+  document.getElementById("lightbox-img").src = "";
+});
+
+document.getElementById("gfilter").addEventListener("change",applyFilter);
+document.getElementById("reset").addEventListener("click",()=>{
+  if(confirm("確定清除本機所有標註記錄？（不會刪除圖片）")){
+    localStorage.removeItem(ANN_KEY);
+    localStorage.removeItem(DEL_KEY);
+    applyFilter();
+  }
+});
+
+document.getElementById("export").addEventListener("click",()=>{
+  const ann = loadStore(ANN_KEY);
+  const del = loadStore(DEL_KEY);
+  const orig = {};
+  for(const it of ITEMS) orig[it.f] = it.p;
+  const rows = [["文件名","原主分類","最終分類","標籤數"]];
+  const annFns = Object.keys(ann);
+  if(annFns.length===0 && Object.keys(del).length===0){
+    alert("還沒有任何標註記錄，無法匯出。");
+    return;
+  }
+  for(const f of annFns){
+    rows.push([f, orig[f]||"", (ann[f]||[]).join("|"), (ann[f]||[]).length]);
+  }
+  for(const f of Object.keys(del)){
+    rows.push([f, orig[f]||"", "(已刪除)", 0]);
+  }
+  const csv = rows.map(r=>r.map(x=>'"'+String(x).replace(/"/g,'""')+'"').join(",")).join("\n");
+  const blob = new Blob(["\ufeff"+csv], {type:"text/csv;charset=utf-8"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "annotations.csv";
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+
+init();
+</script>
+</body>
+</html>
