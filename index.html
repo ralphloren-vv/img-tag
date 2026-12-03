@@ -65,7 +65,7 @@
     <h1>圖片分類標註</h1>
     <span class="stat">已標 <b id="done">0</b> · 已刪 <b id="deleted">0</b> · 共 <b id="total">0</b></span>
     <div class="progress"><div id="pbar"></div></div>
-    <select id="gfilter" title="按組別篩選"><option value="">全部（按優先級）</option></select>
+    <select id="gfilter" title="按組別篩選"><option value="">全部（隨機組別·優先存疑）</option></select>
     <button id="export">匯出 CSV</button>
     <button id="reset">清除本機標註</button>
   </div>
@@ -73,7 +73,7 @@
 <div class="hint">
   規則：每張圖盡量歸 <b>1 個組別</b>，難判斷時最多選 <b>2 個</b>。<br>
   操作：<b>不改組別的圖，滑過去就自動算「正確」</b>；要改就點候選按鈕（點 1 個＝單標籤，1 秒內再點 1 個＝雙標籤）；都不對用「其他組別」下拉；重複圖點右上角 <b>✕</b> 刪除。點圖放大。<br>
-  <span style="color:var(--yellow)">標註結果保存在本機瀏覽器（localStorage），標完點右上角「匯出 CSV」下載給我。</span>
+  <span style="color:var(--yellow)">排序已改為「隨機組別交錯出現 · 每組內優先顯示存疑度高的圖片」，標完點右上角「匯出 CSV」下載給我。</span>
 </div>
 <div class="grid" id="grid"></div>
 <div id="loading">載入中…</div>
@@ -123,10 +123,43 @@ function applyFilter(){
   const g = document.getElementById("gfilter").value;
   const ann = loadStore(ANN_KEY);
   const del = loadStore(DEL_KEY);
-  VISIBLE = ITEMS.filter(it => (!g || it.p === g) && !(it.f in ann) && !(it.f in del));
+  let list = ITEMS.filter(it => (!g || it.p === g) && !(it.f in ann) && !(it.f in del));
+  VISIBLE = sortRandomGroupDoubt(list);
   shown = 0;
   document.getElementById("grid").innerHTML = "";
   updateState();
+}
+
+// 随机组别 + 优先存疑：按组分组 -> 组顺序随机打乱 -> 组内按存疑度降序 -> 交错合并
+function sortRandomGroupDoubt(items){
+  const byg = {};
+  for(const it of items){
+    (byg[it.p] || (byg[it.p] = [])).push(it);
+  }
+  for(const g in byg){
+    byg[g].sort((a,b)=> (b.d||0)-(a.d||0));
+  }
+  const gnames = Object.keys(byg);
+  for(let i=gnames.length-1;i>0;i--){
+    const j = Math.floor(Math.random()*(i+1));
+    [gnames[i],gnames[j]] = [gnames[j],gnames[i]];
+  }
+  const out = [];
+  const idx = {};
+  for(const g of gnames) idx[g] = 0;
+  let remaining = items.length;
+  while(remaining > 0){
+    let progressed = false;
+    for(const g of gnames){
+      if(idx[g] < byg[g].length){
+        out.push(byg[g][idx[g]++]);
+        remaining--;
+        progressed = true;
+      }
+    }
+    if(!progressed) break;
+  }
+  return out;
 }
 
 function updateState(){
